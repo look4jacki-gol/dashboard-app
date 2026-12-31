@@ -9,6 +9,8 @@
   const ITERATIONS = 600000;
   const MIN_DIGITS = 6;
   const AWAY_LIMIT_MS = 3 * 60 * 1000;
+  // Lets a page reload stay open: when this tab was last seen (sessionStorage) and the key (IndexedDB, not exportable).
+  const SEEN = "dash.seen";
   const FREE_TRIES = 3;
   const MAX_WAIT_S = 15 * 60;
 
@@ -71,6 +73,39 @@
       const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(c.iv) }, key, bytes(c.ct));
       return { text: new TextDecoder().decode(plain), savedAt: c.savedAt };
     } catch (e) { return null; }
+  }
+
+  /* ---------- staying open across a reload ---------- */
+  function keyStore(mode, action) {
+    return new Promise(resolve => {
+      try {
+        const open = indexedDB.open("dash", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("key");
+        open.onerror = () => resolve(null);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("key", mode);
+          const req = action(tx.objectStore("key"));
+          tx.oncomplete = () => { db.close(); resolve(req.result || null); };
+          tx.onerror = tx.onabort = () => { db.close(); resolve(null); };
+        };
+      } catch (e) { resolve(null); }
+    });
+  }
+  const markSeen = () => { try { if (unlocked && key) sessionStorage.setItem(SEEN, String(Date.now())); } catch (e) { /* asks again */ } };
+  function forgetKept() {
+    try { sessionStorage.removeItem(SEEN); } catch (e) { /* blocked */ }
+    keyStore("readwrite", s => s.delete("current"));
+  }
+  const keepKey = salt => keyStore("readwrite", s => s.put({ key, salt }, "current"));
+  // Same tab, and away for less than the limit.
+  async function keptKey() {
+    let seen = 0;
+    try { seen = Number(sessionStorage.getItem(SEEN)); } catch (e) { return null; }
+    const vault = read(VAULT);
+    if (!vault || !seen || Date.now() - seen >= AWAY_LIMIT_MS) return null;
+    const kept = await keyStore("readonly", s => s.get("current"));
+    return kept && kept.salt === vault.salt ? kept.key : null;
   }
 
   /* ---------- lock screen ---------- */
@@ -141,6 +176,7 @@
       catch (e) { msg.textContent = "הדפדפן לא מאפשר לשמור במכשיר, ולכן אי אפשר להגדיר קוד."; return; }
       remove(FAILS);
       key = d.aes;
+      keepKey(b64(salt));
       open();
     }));
   }
@@ -178,6 +214,7 @@
       }
       remove(FAILS);
       key = d.aes;
+      keepKey(vault.salt);
       open();
     }, forgot);
     show(screen);
@@ -187,7 +224,7 @@
   function forgotScreen() {
     const yes = el("button", { type: "button", class: "btn primary" }, "מחיקת הקוד והעותק המקומי");
     const no = el("button", { type: "button", class: "btn" }, "חזרה");
-    yes.addEventListener("click", () => { remove(VAULT); remove(FAILS); dropCopies(); key = null; setupScreen(); });
+    yes.addEventListener("click", () => { remove(VAULT); remove(FAILS); dropCopies(); forgetKept(); key = null; setupScreen(); });
     no.addEventListener("click", unlockScreen);
     show(el("div", { class: "card lock-card" },
       el("h2", {}, "איפוס הקוד"),
@@ -211,6 +248,7 @@
     unlocked = false;
     key = null;
     session += 1;
+    forgetKept();
     hooks.onLock();
     present();
   }
@@ -222,6 +260,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       hiddenAt = Date.now();
+      markSeen();
       // Keeps the data out of the app switcher preview.
       if (required()) document.body.classList.add("covered");
     } else {
@@ -231,12 +270,19 @@
     }
   });
 
+  // A reload while the page is on screen. A hidden page was already stamped when it was hidden.
+  window.addEventListener("pagehide", () => { if (!document.hidden) markSeen(); });
+
   window.DashLock = {
     start(h) {
       hooks = h;
       if (!required()) { unlocked = true; hooks.onUnlock(); return; }
       dropPlainCopies();
-      present();
+      keptKey().then(kept => {
+        if (!kept) { forgetKept(); present(); return; }
+        key = kept;
+        open();
+      });
     },
     isOpen: () => unlocked,
     session: () => session,

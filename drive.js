@@ -48,7 +48,7 @@
   }
 
   // Must be called straight from a tap, otherwise the browser blocks the Google window.
-  function connect() {
+  function connect(options) {
     if (!makeClient()) return Promise.reject(new Error("google not loaded"));
     const started = generation;
     return new Promise((resolve, reject) => {
@@ -60,7 +60,7 @@
         if (onPhone()) await DashLock.saveCopy("token", JSON.stringify(token));
         resolve();
       };
-      client.requestAccessToken();
+      client.requestAccessToken(options);
     });
   }
 
@@ -71,6 +71,16 @@
       const copy = await DashLock.readCopy("token");
       if (copy && started === generation) token = JSON.parse(copy.text);
     } catch (e) { /* sign in again */ }
+  }
+
+  // Sign-in lasts about an hour. The unlock tap is reused to get a new one, only if this phone signed in before.
+  // prompt "" = no account chooser or consent screen when Google does not need one.
+  async function renew() {
+    if (valid() || !onPhone() || !(navigator.userActivation && navigator.userActivation.isActive)) return false;
+    if (!(await DashLock.readCopy("token"))) return false;
+    await gis;
+    await connect({ prompt: "" });
+    return true;
   }
 
   async function get(url) {
@@ -105,7 +115,8 @@
   window.DashDrive = {
     loading: gis,
     restore,
-    connect,
+    renew,
+    connect: () => connect(),
     read,
     connected: valid,
     forget() { token = null; generation += 1; },

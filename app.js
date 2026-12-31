@@ -16,11 +16,21 @@
     graceMinutes: 30,
   };
 
-  const VIEWS = { attention: "דורש טיפול", expenses: "כספים", savings: "כספים", reminders: "תזכורות", mail: "מיילים", trackings: "מעקבים", library: "הספרייה שלי" };
+  const VIEWS = { attention: "היום", expenses: "כספים", savings: "כספים", mail: "מיילים", trackings: "מעקבים", library: "הספרייה שלי" };
+  // One line under each title that says what the screen holds.
+  const INTROS = {
+    attention: "תזכורות, שיחות, אירועים ומעקבים לפי תאריך. כל דבר מופיע פעם אחת.",
+    expenses: "כמה הוצאנו בכל חודש, ועל מה.",
+    savings: "כמה יש בכל חיסכון ובסך הכל.",
+    mail: "מיילים שמחכים לך, ואלה שטופלו ביממה האחרונה.",
+    trackings: "מה שעוד במעקב בלי תאריך. מה שיש לו תאריך או שדחוף נמצא במסך \"היום\".",
+    library: "הסקילים, הסוכנים והאפליקציות שלך.",
+  };
   const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
   const SOURCE_LABELS = { wallet: "Google Wallet", sms: "SMS מחברת האשראי", receipt: "קבלה", manual: "הזנה ידנית" };
 
-  const state = { src: {}, engineReady: false, month: null, open: new Set(), loaded: false, signature: "", sub: { library: "skills", reminders: null }, view: null };
+  const state = { src: {}, engineReady: false, month: null, open: new Set(), loaded: false, signature: "", sub: { library: "skills" }, view: null };
+  const SUBS = { library: ["skills", "agents", "apps"] };
 
   const $main = document.getElementById("main");
   const $title = document.getElementById("screen-title");
@@ -172,7 +182,7 @@
     const j = data("jacki");
     if (!j) return false;
     const u = new Date(j.updatedAt);
-    return !j.updatedAt || isNaN(u) || wall(u) < lastSlot();
+    return !j.updatedAt || isNaN(u) || wall(u) < lastSlot() - 15 * 60000; // Muse may write a few minutes before the hour
   }
 
   // Source lines and warnings for the files a screen uses.
@@ -187,13 +197,13 @@
         return;
       }
       if (s.failed) banners.push(h("div", { class: "banner error", role: "alert" }, `${name} לא נטען כרגע. מוצג העותק האחרון שנשמר בדפדפן, מ-${stamp(s.savedAt)}.`));
-      if (key === "finance") lines.push(h("p", null, `${name}: אין בקובץ תאריך עדכון.`));
-      else lines.push(h("p", null, `${name}: עודכן ב־`, bdi(stamp(s.data.updatedAt))));
-      if (key === "jacki") {
-        lines.push(h("p", null, "מתעדכן ב-08:00, 11:00, 15:00 ו-18:00."));
+      if (key === "finance") lines.push(h("p", null, "התזרים: בקובץ אין תאריך עדכון."));
+      else if (key === "claude") lines.push(h("p", null, "Claude (כולל צילום היומן): עודכן ", bdi(stamp(s.data.updatedAt))));
+      else {
+        lines.push(h("p", null, "Muse: עודכן ", bdi(stamp(s.data.updatedAt)), ". מתעדכן ב-08, 11, 15, 18."));
         if (isStale()) {
           const slot = new Date(lastSlot()).toISOString();
-          banners.push(h("div", { class: "banner", role: "alert" }, `הנתונים מ-Muse לא עדכניים: העדכון של ${slot.slice(11, 16)} ב-${shortDate(slot)} לא הגיע.`));
+          banners.push(h("div", { class: "banner", role: "alert" }, `העדכון של Muse מ-${slot.slice(11, 16)} ב-${shortDate(slot)} לא הגיע.`));
         }
       }
     });
@@ -227,19 +237,26 @@
     return n < 0 ? "later" : n <= 7 ? "soon" : n <= 30 ? "month" : "later";
   }
 
-  function itemRow(it) {
+  // grouped: the heading above already says "today", so the card does not repeat it.
+  function itemRow(it, grouped) {
     const late = isLate(it);
+    const dated = isDate(it.date);
+    const times = it.times || [];
+    const when = times.length > 1 ? "שעות: " + times.map(t => `${t.time} (${t.kind})`).join(", ") : times.length ? "בשעה " + times[0].time : "";
     return h("li", { class: "item tint u-" + urgency(it) },
-      leaf(it.date),
+      dated ? leaf(it.date) : null,
       h("div", { class: "row-main" },
-        h("p", { class: "countdown" }, isDate(it.date) ? (late ? `באיחור, ${relative(it.date)}` : relative(it.date)) : "בלי תאריך"),
+        dated && !(grouped && daysFromToday(it.date) === 0) ? h("p", { class: "countdown" }, late ? `באיחור, ${relative(it.date)}` : relative(it.date)) : null,
         h("h3", null, it.title || "ללא כותרת"),
-        isDate(it.date) ? h("p", { class: "row-sub" }, bdi(shortDate(it.date)), it.time ? [" בשעה ", bdi(it.time)] : null) : null,
-        it.note ? h("p", { class: "row-sub" }, it.note) : null,
+        when ? h("p", { class: "row-sub when" }, when) : null,
+        arr(it.notes).map(n => h("p", { class: "row-sub" }, n)),
         it.phone ? h("p", null, phoneLink(it.phone)) : null,
-        h("div", { class: "tags" }, whoLine(it), h("span", { class: "tag" }, it.kind), it.alert ? h("span", { class: "tag alert" }, "דורש תשומת לב") : null)));
+        h("div", { class: "tags" },
+          it.contacts.map(whoLine),
+          it.kinds.map(k => h("span", { class: "tag" }, k)),
+          it.alert && dated ? h("span", { class: "tag alert" }, "דורש תשומת לב") : null)));
   }
-  const cards = items => h("ul", { class: "items" }, items.map(itemRow));
+  const cards = (items, grouped) => h("ul", { class: "items" }, items.map(it => itemRow(it, grouped)));
 
   const whoClass = name => (name === "Muse" ? "w-muse" : name === "קלוד (מיומן Google)" ? "w-cal" : String(name).startsWith("קלוד") ? "w-claude" : "w-other");
   function whoLine(it) {
@@ -252,40 +269,6 @@
   const contact = (record, fallback) => ({ handler: record.handler || fallback, doer: record.doer || null });
 
   /* ---------- visual building blocks ---------- */
-  function jump(id) {
-    const target = document.getElementById(id);
-    if (!target) return;
-    if (target.tagName === "DETAILS") target.open = true;
-    target.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
-    (target.tagName === "DETAILS" ? target.querySelector("summary") : target).focus({ preventScroll: true });
-  }
-
-  function statTile(cls, value, label, target) {
-    const kids = [h("b", null, String(value)), h("span", null, label)];
-    return target && value
-      ? h("button", { type: "button", class: "stat tint " + cls, onclick: () => jump(target) }, kids)
-      : h("div", { class: "stat tint " + cls + (value ? "" : " zero") }, kids);
-  }
-
-  // parts: [{ cls, value, label }]
-  function strip(parts) {
-    return h("div", { class: "strip", "aria-hidden": "true" }, parts.filter(p => p.value > 0).map(p => {
-      const part = h("i", { class: p.cls, title: p.label });
-      part.style.flexGrow = p.value;
-      return part;
-    }));
-  }
-
-  const chipKey = parts => h("ul", { class: "key" }, parts.filter(p => p.value > 0).map(p =>
-    h("li", { class: p.cls }, h("i", { class: "swatch", "aria-hidden": "true" }), h("span", null, p.label), h("b", null, String(p.value)))));
-
-  function whoSplit(items) {
-    const counts = new Map();
-    items.forEach(it => counts.set(it.handler, (counts.get(it.handler) || 0) + 1));
-    const parts = [...counts].map(([label, value]) => ({ label, value, cls: whoClass(label) }));
-    return parts.length ? h("div", { class: "split-who" }, h("h3", null, "לפנות אל"), strip(parts), chipKey(parts)) : null;
-  }
-
   const ICONS = {
     phone: "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z",
     calendar: "M4 6h16v15H4zM4 10h16M8 3v5M16 3v5",
@@ -319,7 +302,7 @@
   function calendarItems() {
     const out = [];
     const c = data("claude");
-    arr(c && c.calendarSnapshot).forEach(e => out.push({ date: e.date, time: e.time, title: e.title, note: e.note, kind: "יומן (צילום)", ...contact(e, "קלוד (מיומן Google)") }));
+    arr(c && c.calendarSnapshot).forEach(e => out.push({ date: e.date, time: e.time, title: e.title, note: e.note, kind: "יומן", ...contact(e, "קלוד (מיומן Google)") }));
     const j = data("jacki");
     const cal = (j && j.calendar) || {};
     const fileDay = j && !isNaN(new Date(j.updatedAt)) ? new Date(wall(new Date(j.updatedAt))).toISOString().slice(0, 10) : null;
@@ -329,8 +312,7 @@
       const events = Array.isArray(d.events) ? d.events : [d];
       events.forEach(e => out.push({ date: e.date || d.date || null, time: e.time, title: e.title, note: e.place, kind: "יומן", ...contact(e, "Muse") }));
     });
-    const seen = new Set();
-    return out.filter(e => { const k = e.date + "|" + e.title; return seen.has(k) ? false : seen.add(k); }).sort(byDate);
+    return out.sort(byDate);
   }
 
   function callGroups() {
@@ -359,14 +341,83 @@
     return out;
   }
 
-  /* ---------- screen: needs attention ---------- */
+  /* ---------- one thing, one card ---------- */
+  const PREFIX = /^\s*תזכורת\s*[:\-–]\s*/;
+  const plain = t => String(t || "").replace(PREFIX, "").replace(/["'׳״.,:;!?()\-–—]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const CALL_WORD = /להתקשר|לצלצל|לשוחח|שיחה/;
+
+  // Deliberately narrow: same day, and either the same title or a calendar entry about calling that very person.
+  // Two phone reminders are never joined.
+  function sameThing(group, it) {
+    if (!isDate(it.date) || group[0].date !== it.date) return false;
+    if (it.person && group.some(p => p.person)) return false;
+    return group.some(p => {
+      if (plain(p.title) && plain(p.title) === plain(it.title)) return true;
+      const [call, other] = p.person ? [p, it] : it.person ? [it, p] : [null, null];
+      return !!call && plain(call.person).length >= 3 && CALL_WORD.test(other.title || "") && plain(other.title).includes(plain(call.person));
+    });
+  }
+
+  function card(parts) {
+    const call = parts.find(p => p.person);
+    const named = parts.find(p => !p.person);
+    const unique = list => [...new Set(list.filter(Boolean))];
+    const times = [];
+    parts.forEach(p => { if (p.time && !times.some(t => t.time === p.time)) times.push({ time: p.time, kind: p.kind }); });
+    const contacts = [];
+    parts.forEach(p => {
+      const c = contacts.find(x => x.handler === p.handler);
+      if (!c) contacts.push({ handler: p.handler, doer: p.doer });
+      else if (!c.doer) c.doer = p.doer;
+    });
+    return {
+      date: parts[0].date,
+      time: times.map(t => t.time).sort()[0] || null,
+      title: named ? String(named.title || "").replace(PREFIX, "") : `שיחה: ${call.person}`,
+      notes: unique(parts.flatMap(p => [p.person ? p.subject : null, p.note])),
+      phone: call ? call.phone : null,
+      times: times.sort((a, b) => a.time.localeCompare(b.time)),
+      // several sources: one line that names them all
+      contacts: contacts.length > 1 ? [{ handler: contacts.map(c => c.handler).join(", "), doer: (contacts.find(c => c.doer) || {}).doer || null }] : contacts,
+      kinds: unique(parts.map(p => p.kind)),
+      alert: parts.some(p => p.alert),
+      overdue: parts.some(p => p.overdue),
+      canBeLate: parts.some(p => p.canBeLate),
+    };
+  }
+
+  function merged(items) {
+    const groups = [];
+    items.forEach(it => {
+      const g = groups.find(x => sameThing(x, it));
+      if (g) g.push(it);
+      else groups.push([it]);
+    });
+    return groups.map(card).sort(byDate);
+  }
+
+  // Background routines that need nothing from the user: Muse's daily and weekly jobs.
+  const ROUTINE = /יומי|יומון|שבועי|עיתון|תקציר|בדיקת מיילים|עדכון נתונים|שיעורי/;
+  const isRoutine = t => !t.alert && !t.date && t.handler === "Muse" && ROUTINE.test(t.title || "");
+
+  // Everything that belongs to the first screen or to the trackings screen, each thing exactly once.
+  function everything() {
+    const calls = callGroups().flatMap(p => p.reminders.map(r => Object.assign({}, r, { person: p.person, phone: p.phone, subject: r.title, title: null })));
+    const tracks = trackingItems();
+    const first = merged([...calls, ...calendarItems(), ...tracks.filter(t => t.date || t.alert)]);
+    const background = tracks.filter(t => !t.date && !t.alert);
+    return {
+      first,
+      watch: merged(background.filter(t => !isRoutine(t))),
+      routines: merged(background.filter(isRoutine)),
+    };
+  }
+
+  /* ---------- screen: today ---------- */
   function viewAttention() {
     const src = sources(["jacki", "claude"]);
-    const calls = callGroups().flatMap(p => p.reminders.map(r => Object.assign({}, r, { title: `${p.person}: ${r.title || "שיחה"}`, phone: p.phone })));
-    const items = [...calendarItems(), ...trackingItems().filter(t => t.alert || t.date), ...calls].sort(byDate);
-
     const buckets = { late: [], today: [], week: [], month: [], later: [], undated: [], past: [] };
-    items.forEach(it => {
+    everything().first.forEach(it => {
       if (isLate(it)) buckets.late.push(it);
       else if (!isDate(it.date)) buckets.undated.push(it);
       else {
@@ -375,50 +426,32 @@
       }
     });
 
-    const card = (key, title, cls) => buckets[key].length
-      ? h("section", { class: "group " + cls, id: "att-" + key, tabindex: "-1" }, h("h2", null, h("i", { class: "swatch", "aria-hidden": "true" }), `${title} (${buckets[key].length})`), cards(buckets[key]))
+    const group = (key, title, cls) => buckets[key].length
+      ? h("section", { class: "group " + cls }, h("h2", null, h("i", { class: "swatch", "aria-hidden": "true" }), `${title} (${buckets[key].length})`), cards(buckets[key], true))
       : null;
     const folded = (key, title) => buckets[key].length
-      ? fold("att-" + key, `${title} (${buckets[key].length})`, { class: "card fold", id: "att-" + key }, cards(buckets[key]))
+      ? fold("att-" + key, `${title} (${buckets[key].length})`, { class: "card fold" }, cards(buckets[key]))
       : null;
 
-    const main = [card("late", "באיחור", "u-late"), card("today", "היום", "u-soon"), card("week", "ב-7 הימים הקרובים", "u-soon"), card("month", "בהמשך החודש הקרוב", "u-month"), card("undated", "בלי תאריך", "u-none")].filter(Boolean);
-    const rest = [folded("later", "רחוק יותר מ-30 יום"), folded("past", "אירועי יומן שעברו")].filter(Boolean);
+    const today = group("today", "היום", "u-soon")
+      || h("section", { class: "group u-soon" }, h("h2", null, h("i", { class: "swatch", "aria-hidden": "true" }), "היום"), h("p", { class: "note" }, "אין כלום להיום."));
 
-    const open = items.filter(it => !buckets.past.includes(it));
-    const soon = buckets.today.length + buckets.week.length;
-    const next = open.find(it => isDate(it.date) && daysFromToday(it.date) >= 0);
-    const overview = h("section", { class: "card summary" },
-      h("div", null, h("h2", null, next ? "הדבר הקרוב" : "תמונת מצב"),
-        next ? [h("p", { class: "lead" }, next.title), h("p", { class: "note" }, relative(next.date), ", ", bdi(shortDate(next.date)))] : null),
-      h("div", { class: "stats" },
-        statTile("u-late", buckets.late.length, "באיחור", "att-late"),
-        statTile("u-soon", soon, "היום וב-7 ימים", buckets.today.length ? "att-today" : "att-week"),
-        statTile("u-month", buckets.month.length, "עד 30 יום", "att-month"),
-        statTile("u-none", buckets.undated.length, "בלי תאריך", "att-undated"),
-        statTile("u-later", buckets.later.length, "רחוק יותר", "att-later")),
-      whoSplit(open));
-
-    const j = data("jacki");
-    const mail = pendingList(j) || [];
-    const museEmpty = [];
-    if (j) {
-      if (!callGroups().length) museEmpty.push("תזכורות שיחה");
-      if (!arr(j.trackings).length) museEmpty.push("מעקבים");
-      if (!arr(j.calendar && j.calendar.today).length && !arr(j.calendar && j.calendar.nextDays).length) museEmpty.push("אירועי יומן");
-      if (!mail.length) museEmpty.push("מייל שדורש טיפול");
-    }
-    const snapshot = data("claude");
+    const pending = pendingList(data("jacki")) || [];
+    const mailLine = pending.length
+      ? h("a", { class: "card mail-line", href: "#mail" },
+        h("strong", null, pending.length === 1 ? "מייל אחד ממתין" : `${pending.length} מיילים ממתינים`),
+        h("span", null, bdi(pending[0].subject || "ללא נושא")))
+      : null;
 
     return [
       src.banners,
-      overview,
-      main.length ? h("div", { class: "columns" }, main) : emptyState("check", rest.length ? "אין פריטים ל-30 הימים הקרובים" : "אין כרגע פריטים להצגה", "מוצג לפי הקבצים שנטענו."),
-      rest.length ? h("div", { class: "grid" }, rest) : null,
-      mail.length ? h("section", { class: "card stack" }, h("h2", null, `מייל שדורש טיפול (${mail.length})`), h("ul", { class: "items" }, mail.map(pendingMail)),
-        h("a", { class: "btn go", href: "#mail" }, "למדור המיילים")) : null,
-      museEmpty.length ? empty(`בקובץ מ-Muse אין כרגע: ${museEmpty.join(", ")}.`) : null,
-      snapshot ? empty(`אירועים המסומנים "צילום" הם צילום של היומן מ-${stamp(snapshot.updatedAt)}, ולא היומן החי.`) : null,
+      h("div", { class: "columns" },
+        group("late", "באיחור", "u-late"), today, mailLine,
+        group("week", "ב-7 הימים הקרובים", "u-soon"),
+        group("month", "בהמשך החודש הקרוב", "u-month"),
+        group("undated", "לטיפול, בלי תאריך", "u-none")),
+      folded("later", "רחוק יותר מ-30 יום"),
+      folded("past", "אירועים שעברו"),
       src.lines,
     ];
   }
@@ -757,8 +790,6 @@
       h("section", { class: "card summary" },
         h("div", null, h("h2", null, "סך כל החסכונות"), heroAmount(s.total)),
         h("div", { class: "split" }, donut(typeParts, s.total, types.length, "סוגי חיסכון"), legend(typeParts, s.total)),
-        h("div", { class: "owner-jumps" }, s.owners.map((o, i) => h("button", { type: "button", class: "btn", onclick: () => jump("owner-" + i) },
-          h("span", null, bdi(o.owner)), h("b", null, money(o.total))))),
         h("p", { class: "note" }, "קרן פנסיה היא חיסכון לפנסיה ולא כסף נזיל. מוצג רק מה שבדוחות שבאפליקציית התזרים, לכל בעלים הדוח האחרון.")),
       s.owners.map((o, i) => ownerSection(o, i, s.total, max)),
       zero.length ? fold("sav-zero", `מוצרים ביתרה 0 (${zero.length})`, { class: "card fold" },
@@ -780,60 +811,8 @@
   function subTabs(screen, current, options) {
     return h("div", { class: "segments", role: "group", "aria-label": "תתי נושאים" }, options.map(([id, label]) =>
       h("button", { type: "button", "aria-pressed": id === current ? "true" : "false", onclick: () => {
-        state.sub[screen] = id;
-        render();
-        $main.querySelector('.segments [aria-pressed="true"]').focus();
+        if (id !== current) location.hash = screen + "/" + id; // its own history step, so Back returns here
       } }, label)));
-  }
-
-  /* ---------- screen: reminders ---------- */
-  function viewReminders() {
-    const src = sources(["jacki", "claude"]);
-    const people = callGroups().sort((a, b) => byDate(a.reminders[0], b.reminders[0]));
-    const events = calendarItems();
-    const upcoming = events.filter(e => !isDate(e.date) || daysFromToday(e.date) >= 0);
-    const past = events.filter(e => isDate(e.date) && daysFromToday(e.date) < 0);
-    const c = data("claude");
-    const calls = people.flatMap(p => p.reminders);
-    const sub = state.sub.reminders || (people.length ? "calls" : "dates");
-    const shown = sub === "calls" ? calls : upcoming;
-    const count = u => shown.filter(x => urgency(x) === u).length;
-
-    const overview = h("section", { class: "card summary" },
-      h("div", { class: "stats" },
-        sub === "calls" ? statTile("u-late", count("late"), "באיחור") : null,
-        statTile("u-soon", count("soon"), "היום וב-7 ימים"),
-        statTile("u-month", count("month"), "עד 30 יום"),
-        statTile("u-later", count("later"), "רחוק יותר")),
-      whoSplit(shown));
-
-    const months = new Map();
-    upcoming.forEach(e => {
-      const key = isDate(e.date) ? e.date.slice(0, 7) : "";
-      if (!months.has(key)) months.set(key, []);
-      months.get(key).push(e);
-    });
-
-    return [
-      subTabs("reminders", sub, [["calls", `שיחות (${calls.length})`], ["dates", `מועדים (${upcoming.length})`]]),
-      src.banners,
-      shown.length ? overview : null,
-      sub !== "calls" ? null : people.length
-        ? h("div", { class: "columns" }, people.map(p => h("section", { class: "card stack" },
-          h("header", { class: "person" },
-            h("span", { class: "monogram", "aria-hidden": "true" }, String(p.person).charAt(0)),
-            h("div", null, h("h2", null, bdi(p.person)), h("p", null, p.phone ? phoneLink(p.phone) : h("span", { class: "note" }, "אין מספר טלפון")))),
-          cards(p.reminders))))
-        : emptyState("phone", "אין תזכורות שיחה", museNote("תזכורות שיחה, לפי אדם ומספר טלפון,")),
-      sub !== "dates" ? null : [
-        c ? h("p", { class: "note" }, `צילום של היומן מ-${stamp(c.updatedAt)}, לא היומן החי.`) : null,
-        upcoming.length
-          ? [...months].map(([ym, rows]) => h("section", { class: "stack" }, h("h2", null, ym ? monthName(ym) : "בלי תאריך"), cards(rows)))
-          : emptyState("calendar", "אין מועדים קרובים", c ? "בצילום היומן אין אירועים מהיום והלאה." : "הקובץ מ-Claude לא נטען."),
-        past.length ? fold("rem-past", `מועדים שעברו (${past.length})`, { class: "card fold" }, cards(past)) : null,
-      ],
-      src.lines,
-    ];
   }
 
   /* ---------- screen: mail ---------- */
@@ -872,10 +851,6 @@
     const handled = newestFirst(handledList(j) || []);
     const unavailable = arr(j.sourcesUnavailable).some(x => /mail|מייל|דואר/i.test(JSON.stringify(x)));
 
-    const overview = h("section", { class: "card summary" }, h("div", { class: "stats" },
-      statTile("u-soon", pendingKnown ? pending.length : "—", "ממתינים לטיפול", "mail-pending"),
-      statTile("u-done", handledKnown ? handled.length : "—", handledKnown ? "טופלו ב-24 שעות" : "טופלו: עדיין לא נרשם", "mail-recent")));
-
     const group = (id, title, ...kids) => h("section", { class: "stack", id, tabindex: "-1" }, h("h2", null, title), kids);
     const done = group("mail-recent", handledKnown ? `טופלו ב-24 השעות האחרונות (${handled.length})` : "טופלו ב-24 השעות האחרונות",
       handled.length ? h("div", { class: "card recent" }, h("ul", { class: "items" }, handled.map(handledMail)))
@@ -885,7 +860,6 @@
     return [
       src.banners,
       unavailable ? h("div", { class: "banner", role: "alert" }, "Muse דיווח שמקור המייל לא היה זמין בעדכון האחרון, ולכן הרשימות עלולות להיות חלקיות.") : null,
-      overview,
       group("mail-pending", pendingKnown ? `ממתינים לטיפול (${pending.length})` : "ממתינים לטיפול",
         pending.length ? h("ul", { class: "items" }, pending.map(pendingMail))
           : pendingKnown ? emptyState("check", "אין מיילים שממתינים לטיפול", `לפי הקובץ מ-Muse מ-${stamp(j.updatedAt)}.`)
@@ -898,21 +872,13 @@
   /* ---------- screen: trackings ---------- */
   function viewTrackings() {
     const src = sources(["claude", "jacki"]);
-    const all = trackingItems().sort(byDate);
-    const groups = [["track-hot", "דורש תשומת לב", all.filter(t => t.alert || isLate(t))], ["track-rest", "במעקב", all.filter(t => !t.alert && !isLate(t))]];
+    const { watch, routines } = everything();
     const j = data("jacki");
     return [
       src.banners,
-      all.length ? h("section", { class: "card summary" },
-        h("div", { class: "stats" },
-          statTile("u-soon", groups[0][2].length, "דורשים תשומת לב", "track-hot"),
-          statTile("u-month", groups[1][2].length, "במעקב", "track-rest"),
-          statTile("u-none", all.filter(t => !t.date).length, "בלי תאריך, מכל המעקבים")),
-        whoSplit(all)) : null,
-      all.length ? groups.filter(g => g[2].length).map(([id, title, rows]) =>
-        h("section", { class: "stack", id, tabindex: "-1" }, h("h2", null, `${title} (${rows.length})`), cards(rows)))
-        : emptyState("flag", "אין מעקבים להצגה", "מעקבים מ-Claude ומ-Muse יופיעו כאן."),
-      j && !arr(j.trackings).length ? emptyState("flag", "אין כרגע מעקבים מ-Muse", museNote("מעקבים")) : null,
+      watch.length ? cards(watch) : emptyState("flag", "אין מעקבים נוספים", "כל מה שיש לו תאריך או שדורש טיפול נמצא במסך \"היום\"."),
+      routines.length ? fold("track-routines", `שגרות אוטומטיות (${routines.length})`, { class: "card fold" }, cards(routines)) : null,
+      j && !arr(j.trackings).length ? h("p", { class: "note" }, "בקובץ מ-Muse אין כרגע מעקבים.") : null,
       src.lines,
     ];
   }
@@ -960,24 +926,17 @@
     const apps = arr(c.apps);
     const sub = state.sub.library;
     const skillCount = mine.length + groups.reduce((n, g) => n + arr(g.items).length, 0);
-    const topics = [{ topic: "שלי", items: mine, cls: "t1", target: "lib-mine" },
-      ...groups.map((g, i) => ({ topic: g.topic, items: arr(g.items), cls: "t" + ((i % 5) + 2), target: "lib-group-" + i }))];
-    const skillParts = topics.map(t => ({ cls: t.cls, value: t.items.length, label: t.topic }));
+    const topicClass = i => "t" + ((i % 5) + 2);
     const skillsView = () => [
-      h("section", { class: "card summary" },
-        h("h2", null, "הסקילים לפי נושא"),
-        strip(skillParts),
-        h("div", { class: "stats" }, topics.map(t => statTile(t.cls, t.items.length, t.topic, t.target)))),
-      h("section", { class: "stack", id: "lib-mine", tabindex: "-1" }, h("h2", null, "הסקילים שלי"),
+      h("section", { class: "stack" }, h("h2", null, "הסקילים שלי"),
         mine.length ? h("div", { class: "grid fill" }, mine.map(s => skillTile(s, "tint t1"))) : emptyState("check", "אין סקילים ברשימה")),
       groups.length ? section("עוד סקילים, לפי נושא", null, h("div", { class: "columns" }, groups.map((g, i) =>
         fold("lib-" + g.topic, h("span", { class: "topic" }, h("i", { class: "swatch", "aria-hidden": "true" }), `${g.topic} (${arr(g.items).length})`),
-          { class: "card fold " + topics[i + 1].cls, id: "lib-group-" + i },
-          h("div", { class: "stack" }, arr(g.items).map(s => skillTile(s, "tint " + topics[i + 1].cls))))))) : null,
+          { class: "card fold " + topicClass(i) },
+          h("div", { class: "stack" }, arr(g.items).map(s => skillTile(s, "tint " + topicClass(i)))))))) : null,
     ];
     const PLATFORMS = ["Windows", "טלפון", "Android", "אינטרנט"];
     const platformClass = where => "t" + (PLATFORMS.indexOf(where) + 1);
-    const platformParts = [...new Set(apps.map(a => a.where))].map(w => ({ cls: platformClass(w), label: w || "לא ידוע", value: apps.filter(a => a.where === w).length }));
     const profile = (cls, name, text, tag) => h("div", { class: "profile tint " + cls },
       h("span", { class: "monogram", "aria-hidden": "true" }, String(name || "?").charAt(0)),
       h("div", { class: "row-main" }, h("h3", null, name), h("p", null, text), tag ? h("span", { class: "tag" }, tag) : null));
@@ -986,10 +945,7 @@
       src.banners,
       sub === "skills" ? skillsView() : null,
       sub === "agents" ? section("סוכנים", null, agents.length ? h("div", { class: "grid fill" }, agents.map((a, i) => profile("t" + ((i % 6) + 1), a.name, a.role))) : emptyState("check", "אין סוכנים ברשימה")) : null,
-      sub === "apps" ? [
-        platformParts.length ? h("section", { class: "card summary" }, h("h2", null, "לפי מכשיר"), strip(platformParts), chipKey(platformParts)) : null,
-        section("אפליקציות", null, apps.length ? h("div", { class: "grid fill" }, apps.map(a => profile(platformClass(a.where), a.name, a.desc, a.where))) : emptyState("check", "אין אפליקציות ברשימה")),
-      ] : null,
+      sub === "apps" ? section("אפליקציות", null, apps.length ? h("div", { class: "grid fill" }, apps.map(a => profile(platformClass(a.where), a.name, a.desc, a.where))) : emptyState("check", "אין אפליקציות ברשימה")) : null,
       src.lines,
     ];
   }
@@ -1005,8 +961,9 @@
       msg);
   }
 
-  const RENDERERS = { attention: viewAttention, expenses: viewExpenses, savings: viewSavings, reminders: viewReminders, mail: viewMail, trackings: viewTrackings, library: viewLibrary };
-  const currentView = () => (Object.prototype.hasOwnProperty.call(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : "attention");
+  const RENDERERS = { attention: viewAttention, expenses: viewExpenses, savings: viewSavings, mail: viewMail, trackings: viewTrackings, library: viewLibrary };
+  const route = () => location.hash.slice(1).split("/");
+  const currentView = () => (Object.prototype.hasOwnProperty.call(VIEWS, route()[0]) ? route()[0] : "attention");
 
   function render() {
     const view = currentView();
@@ -1017,10 +974,12 @@
       else a.removeAttribute("aria-current");
     });
     state.view = view;
+    if (SUBS[view]) state.sub[view] = SUBS[view].includes(route()[1]) ? route()[1] : SUBS[view][0];
     if (!state.loaded || !DashLock.isOpen()) return;
     const root = document.createDocumentFragment();
     try {
       const signedOut = drive && !drive.connected();
+      add(root, [h("p", { class: "intro" }, INTROS[view])]);
       if (signedOut) add(root, [connectCard()]);
       // With no saved copy at all there is nothing to draw yet.
       if (!signedOut || Object.values(state.src).some(x => x.data)) add(root, [RENDERERS[view]()]);
@@ -1058,13 +1017,26 @@
   document.getElementById("skip").addEventListener("click", ev => { ev.preventDefault(); $main.focus(); });
   window.addEventListener("hashchange", () => {
     const money = v => v === "expenses" || v === "savings";
-    const within = money(state.view) && money(currentView());
+    const same = state.view === currentView();
+    const within = same || (money(state.view) && money(currentView()));
     render();
     if (!DashLock.isOpen()) return;
-    window.scrollTo(0, 0);
-    const tab = within && $main.querySelector('.segments [aria-current="page"]');
+    if (!same) window.scrollTo(0, 0);
+    const tab = within && $main.querySelector('.segments [aria-current="page"], .segments [aria-pressed="true"]');
     (tab || $title).focus({ preventScroll: true });
   });
+  // Phone: Back on the first screen warns once before leaving the app.
+  // The browser only keeps history entries made after a tap, so this is set up on the first tap.
+  if (matchMedia("(pointer: coarse)").matches) {
+    document.addEventListener("click", () => {
+      const onBase = history.state && history.state.base;
+      if (!onBase && sessionStorage.getItem("dash.back")) return;
+      sessionStorage.setItem("dash.back", "1");
+      if (!onBase) history.replaceState({ base: true }, "");
+      history.pushState(null, "");
+    }, true);
+    window.addEventListener("popstate", ev => { if (ev.state && ev.state.base) toast("עוד לחיצה על חזרה תצא מהאפליקציה"); });
+  }
   // lock.js registers its own visibility listener first, so a long absence locks before anything reloads.
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
   // Picks up new data, a new day, or a missed scheduled update while the page stays open.
@@ -1087,7 +1059,10 @@
 
   render();
   DashLock.start({
-    onUnlock: () => { $main.replaceChildren(h("p", { class: "loading", role: "status" }, "טוען נתונים…")); (drive ? drive.restore() : Promise.resolve()).then(() => load(false)); },
+    onUnlock: () => { $main.replaceChildren(h("p", { class: "loading", role: "status" }, "טוען נתונים…")); (drive ? drive.restore() : Promise.resolve()).then(() => {
+      if (drive) drive.renew().then(ok => { if (ok) load(false); }, () => {}); // still inside the unlock tap
+      load(false);
+    }); },
     onLock: forget,
   });
 })();
