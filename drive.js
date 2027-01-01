@@ -16,6 +16,7 @@
   };
 
   let token = null; // { access, exp }
+  let account = ""; // address of the signed-in account, so Google can skip "choose an account"
   let client = null;
   let pending = null;
   let generation = 0; // bumped on lock, so a late sign-in answer is dropped
@@ -56,12 +57,23 @@
         pending = null;
         if (resp.error || started !== generation) return reject(new Error(resp.error || "locked"));
         token = { access: resp.access_token, exp: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
-        // Kept only on a phone, where the copy is encrypted with the lock code.
-        if (onPhone()) await DashLock.saveCopy("token", JSON.stringify(token));
+        // Kept only on a phone, where the copies are encrypted with the lock code.
+        if (onPhone()) {
+          await DashLock.saveCopy("token", JSON.stringify(token));
+          await rememberAccount();
+        }
         resolve();
       };
-      client.requestAccessToken(options);
+      client.requestAccessToken(account ? { ...options, login_hint: account } : options);
     });
+  }
+
+  async function rememberAccount() {
+    try {
+      const about = await (await get("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)")).json();
+      account = about.user.emailAddress || "";
+      if (account) await DashLock.saveCopy("account", account);
+    } catch (e) { /* Google will ask which account next time */ }
   }
 
   async function restore() {
@@ -78,6 +90,8 @@
   async function renew() {
     if (valid() || !onPhone() || !(navigator.userActivation && navigator.userActivation.isActive)) return false;
     if (!(await DashLock.readCopy("token"))) return false;
+    const saved = await DashLock.readCopy("account");
+    if (saved) account = saved.text;
     await gis;
     await connect({ prompt: "" });
     return true;
@@ -119,6 +133,6 @@
     connect: () => connect(),
     read,
     connected: valid,
-    forget() { token = null; generation += 1; },
+    forget() { token = null; account = ""; generation += 1; },
   };
 })();
