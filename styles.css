@@ -49,7 +49,9 @@ h1:focus, main:focus { outline: none; } /* focused only by script, to announce t
 .skip:focus { inset-block-start: 8px; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 16px 8px; }
-.top-actions { display: flex; gap: 14px; }
+.top-actions { display: flex; gap: 14px; flex: none; }
+.title { min-width: 0; }
+.asof { color: var(--muted); font-size: 14px; font-weight: 500; line-height: 1.4; }
 .round {
   width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
   border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; box-shadow: var(--raised-sm);
@@ -299,7 +301,7 @@ details.fold[class*=" t"] { border-inline-start: 8px solid var(--c); }
 .emblem { width: 84px; height: 84px; align-self: center; border-radius: 24px; box-shadow: var(--raised); }
 .lock-card h2 { text-align: center; font-size: 24px; }
 .lock-card > .note { text-align: center; }
-body.locked .tabs, body.locked main, body.locked #refresh, body.locked #screen-title { display: none; }
+body.locked .tabs, body.locked main, body.locked #refresh, body.locked .title { display: none; }
 body.locked .top { justify-content: flex-end; }
 body.covered main, body.covered #lock { visibility: hidden; }
 #lock { padding: 16px; grid-column: 1 / -1; }
@@ -321,3 +323,5 @@ body.covered main, body.covered #lock { visibility: hidden; }
     animation-duration: .01ms !important;
   }
 }
+.who > .swatch + span { flex: 1 1 10ch; min-width: 0; }
+.who > span + span { flex-basis: 100%; padding-inline-start: 18px; }

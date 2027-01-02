@@ -262,7 +262,7 @@
   function whoLine(it) {
     return h("p", { class: "who " + whoClass(it.handler) },
       h("i", { class: "swatch", "aria-hidden": "true" }),
-      h("span", null, "לפנות אל: ", h("strong", null, bdi(it.handler))),
+      h("span", null, "לפנות אל: ", String(it.handler).split(", ").map((name, i) => [i ? ", " : null, h("strong", null, bdi(name))])),
       it.doer ? h("span", null, "לביצוע: ", h("strong", null, bdi(it.doer))) : null);
   }
   // A handler written on the record wins over the default of its source.
@@ -965,6 +965,16 @@
   const route = () => location.hash.slice(1).split("/");
   const currentView = () => (Object.prototype.hasOwnProperty.call(VIEWS, route()[0]) ? route()[0] : "attention");
 
+  // The time of the data itself (Muse, or Claude when there is no Muse file), never the time it was loaded.
+  function showAsOf() {
+    const muse = data("jacki");
+    const source = DashLock.isOpen() ? muse || data("claude") : null;
+    const line = document.getElementById("asof");
+    line.hidden = !source;
+    line.replaceChildren();
+    if (source) add(line, ["עודכן: ", bdi(stamp(source.updatedAt)), muse ? null : " (Claude)"]);
+  }
+
   function render() {
     const view = currentView();
     $title.textContent = VIEWS[view];
@@ -974,6 +984,7 @@
       else a.removeAttribute("aria-current");
     });
     state.view = view;
+    showAsOf();
     if (SUBS[view]) state.sub[view] = SUBS[view].includes(route()[1]) ? route()[1] : SUBS[view][0];
     if (!state.loaded || !DashLock.isOpen()) return;
     const root = document.createDocumentFragment();
@@ -1052,6 +1063,7 @@
     window.appData = null;
     if (drive) drive.forget();
     $main.replaceChildren();
+    showAsOf();
     clearTimeout(toastTimer);
     $toast.textContent = "";
     $toast.classList.remove("show");
